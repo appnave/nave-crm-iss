@@ -4,9 +4,9 @@ namespace Bildvitta\IssCrm\Models\Customer;
 
 use Bildvitta\IssCrm\Models\DocumentType;
 use Bildvitta\IssCrm\Traits\UsesCrmDB;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Support\Facades\Storage;
 use Ramsey\Uuid\Uuid;
 
