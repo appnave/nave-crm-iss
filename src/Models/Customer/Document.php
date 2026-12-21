@@ -6,8 +6,8 @@ use Bildvitta\IssCrm\Models\DocumentType;
 use Bildvitta\IssCrm\Traits\UsesCrmDB;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Ramsey\Uuid\Uuid;
 
 class Document extends Model
@@ -45,47 +45,73 @@ class Document extends Model
         return $this->belongsTo(Customer::class, 'customer_id', 'id')->withoutGlobalScopes()->withTrashed();
     }
 
-    public function getFileAttribute($value)
+    protected function file(): Attribute
     {
-        if (! filter_var($value, FILTER_VALIDATE_URL)) {
-            return $value;
-        }
+        return new Attribute(
+            get: function ($value) {
+                if (! $value) {
+                    return $value;
+                }
 
-        $fileUrl = parse_url($value);
-        $fileHost = $fileUrl['host'];
-        $fileFullPath = $fileUrl['path'];
-        $filePath = substr($fileFullPath, 1);
+                // Se conteúdo do campo for uma URL válida, retorna o valor original
+                $url = preg_replace_callback(
+                    '/%(?![a-f\d]{2})|[^a-z\d\-._~:\/?#\[\]@!$&\'()*+,;=%]/i',
+                    static fn ($match) => rawurlencode($match[0]),
+                    trim($value)
+                );
+                if (filter_var($url, FILTER_VALIDATE_URL)) {
+                    return $value;
+                }
 
-        $fileName = explode('/', $fileFullPath);
-        $fileName = end($fileName);
+                // Usa o disco do crm ou o disco padrão
+                try {
+                    $storage = Storage::disk('crm');
+                } catch (\InvalidArgumentException $e) {
+                    $storage = Storage::disk();
+                }
 
-        if (! Str::contains($fileHost, '.amazonaws.com')) {
-            return $value;
-        }
+                // Retorna o path original se o driver não suporta URLs temporárias
+                // (providesTemporaryUrls só existe a partir do Laravel 9)
+                if (method_exists($storage, 'providesTemporaryUrls') && ! $storage->providesTemporaryUrls()) {
+                    return $value;
+                }
 
-        $disk = 's3';
+                $expiresAt = now()->addDays(7);
 
-        if (config('filesystems.disks.s3_crm.key') && Str::contains($fileHost, 'pdaw-crmap01-assets.s3.amazonaws.com')) {
-            $disk = 's3_crm';
-        }
+                $fileName = basename($value);
 
-        if (config('filesystems.disks.s3_sys.key') && (Str::contains($fileHost, 's3-bild-sys.s3.amazonaws.com') || Str::contains($fileHost, 'sys-prod-app-bkp.s3'))) {
-            $disk = 's3_sys';
-        }
+                try {
+                    $mimeType = $storage->mimeType($value);
+                } catch (\Throwable $e) {
+                    $mimeType = null;
+                }
 
-        if (config('filesystems.disks.s3_credito.key') && (Str::contains($fileHost, 'sys-prod-feli.s3.amazonaws.com') || Str::contains($fileHost, 'credito-assets-prod01.s3.amazonaws.com'))) {
-            $disk = 's3_credito';
-        }
+                try {
+                    return $storage->temporaryUrl(
+                        $value,
+                        $expiresAt,
+                        [
+                            'ResponseContentDisposition' => 'inline; filename="'.$fileName.'"',
+                            'ResponseContentType' => $mimeType ?: 'application/octet-stream',
+                        ]
+                    );
+                } catch (\RuntimeException $e) {
+                    // Driver sem suporte a URLs temporárias
+                    return $value;
+                }
+            },
+            set: function ($value) {
+                if (empty($value)) {
+                    return $value;
+                }
+                if (filter_var($value, FILTER_VALIDATE_URL)) {
+                    $path = parse_url($value, PHP_URL_PATH);
 
-        $options['ResponseContentDisposition'] = 'inline; filename="'.$fileName.'"';
-        if ($contentType = Storage::disk($disk)->mimeType($filePath)) {
-            $options['ResponseContentType'] = 'application/octet-stream';
-        }
+                    return ltrim($path, '/');
+                }
 
-        return Storage::disk($disk)->temporaryUrl(
-            $filePath,
-            now()->addDays(7),
-            $options
+                return $value;
+            },
         );
     }
 }
