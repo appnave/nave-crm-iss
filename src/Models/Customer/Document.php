@@ -64,9 +64,14 @@ class Document extends Model
                 }
 
                 // Usa o disco do crm ou o disco padrão
+                // (cai no disco padrão se o disco crm não existir ou não contiver o arquivo)
                 try {
                     $storage = Storage::disk('crm');
-                } catch (\InvalidArgumentException $e) {
+
+                    if (! $storage->exists($value)) {
+                        $storage = Storage::disk();
+                    }
+                } catch (\Throwable $e) {
                     $storage = Storage::disk();
                 }
 
